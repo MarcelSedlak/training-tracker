@@ -1,6 +1,7 @@
 import { icu, drive } from './api.js';
 import { analyzeRide, loadModel, isoWeek, ZONES, CURVE_DURATIONS, fmtDur, mean } from './metrics.js';
 import * as ch from './charts.js';
+import { initNutrition, viewFood, bindFood, viewLibrary, bindLibrary, flushDrive } from './nutrition.js';
 
 const { C, esc } = ch;
 const $ = (sel) => document.querySelector(sel);
@@ -10,6 +11,7 @@ const RIDE_TYPES = /ride|cycl/i;
 const DEFAULTS = {
   athleteId: '0', apiKey: '', googleClientId: '', driveRoot: 'Cycling Training', driveWeeks: 'weeks',
   historyStart: '2026-09-01', ftp: 250, weight: 71, maxHr: '', restHr: '', saveFit: true, saveDrive: true,
+  height: 180, age: 27, sex: 'male', usdaKey: '',
 };
 const load = (k, d) => { try { const v = localStorage.getItem('tt.' + k); return v ? JSON.parse(v) : d; } catch { return d; } };
 const save = (k, v) => { try { localStorage.setItem('tt.' + k, JSON.stringify(v)); } catch (e) { toast('Browser storage is full: ' + e.message); } };
@@ -77,6 +79,7 @@ async function sync({ full = false, interactive = true } = {}) {
       wellness = (w || []).filter((x) => x.ctl != null).map((x) => ({ date: x.id || x.date, ctl: +x.ctl.toFixed(1), atl: +(x.atl ?? 0).toFixed(1) }));
       save('wellness', wellness);
     } catch (e) { console.warn('wellness', e); }
+    if (drive.signedIn()) { try { uploaded += await flushDrive(); } catch (e) { console.warn('food logs', e); } }
     lastSync = new Date().toISOString(); save('lastSync', lastSync);
     toast(`Synced: ${added} new ride${added === 1 ? '' : 's'}${uploaded ? `, ${uploaded} file${uploaded === 1 ? '' : 's'} saved to Drive` : ''}.${report.strava ? ` ${report.strava} came via Strava and are hidden: see Settings.` : ''}`, report.strava ? 8000 : 4000);
   } catch (e) {
@@ -87,13 +90,22 @@ async function sync({ full = false, interactive = true } = {}) {
   }
 }
 
-const slug = (s) => s.replace(/^Zwift - /, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'ride';
-async function saveToDrive(r) {
+/** Drive folder id for the week holding `dateIso` (Cycling Training / weeks / <ISO week>_<Monday>). */
+async function weekFolder(dateIso, create = true) {
   const root = await drive.find(settings.driveRoot, null, true);
   if (!root) throw new Error(`Drive folder "${settings.driveRoot}" not found.`);
+  const wk = isoWeek(dateIso);
+  if (!create) {
+    const weeks = await drive.find(settings.driveWeeks, root.id, true);
+    return weeks && (await drive.find(`${wk.key}_${wk.monday}`, weeks.id, true))?.id;
+  }
   const weeksId = await drive.folder(settings.driveWeeks, root.id);
-  const wk = isoWeek(r.start);
-  const weekId = await drive.folder(`${wk.key}_${wk.monday}`, weeksId);
+  return drive.folder(`${wk.key}_${wk.monday}`, weeksId);
+}
+
+const slug = (s) => s.replace(/^Zwift - /, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'ride';
+async function saveToDrive(r) {
+  const weekId = await weekFolder(r.start.slice(0, 10), true);
   const base = `ride-${r.start.slice(0, 10)}-${r.start.slice(11, 16).replace(':', '')}-${slug(r.name)}`;
   let n = 0;
   if (!r.drive.json) {
@@ -280,7 +292,10 @@ function viewSettings() {
     <label class="check"><input type="checkbox" id="saveDrive" ${settings.saveDrive ? 'checked' : ''}> Save each ride to its week folder</label>
     <label class="check"><input type="checkbox" id="saveFit" ${settings.saveFit ? 'checked' : ''}> Also save the original FIT file</label>
     <button type="button" class="btn ghost" id="driveSignIn">${drive.signedIn() ? 'Signed in to Google ✓' : 'Sign in with Google'}</button>`, { sub: 'So Claude can read your analysis' })}
-  ${card('Rider', `<div class="grid2">${f('ftp', 'FTP (W)', settings.ftp, 'inputmode="numeric"')}${f('weight', 'Weight (kg)', settings.weight, 'inputmode="decimal"')}${f('maxHr', 'Max HR (bpm)', settings.maxHr, 'inputmode="numeric" placeholder="e.g. 190"')}${f('restHr', 'Resting HR', settings.restHr, 'inputmode="numeric" placeholder="e.g. 50"')}</div>`, { sub: 'Used for zones, W/kg and load' })}
+  ${card('Rider', `<div class="grid2">${f('ftp', 'FTP (W)', settings.ftp, 'inputmode="numeric"')}${f('weight', 'Weight (kg)', settings.weight, 'inputmode="decimal"')}${f('maxHr', 'Max HR (bpm)', settings.maxHr, 'inputmode="numeric" placeholder="e.g. 190"')}${f('restHr', 'Resting HR', settings.restHr, 'inputmode="numeric" placeholder="e.g. 50"')}${f('height', 'Height (cm)', settings.height, 'inputmode="numeric"')}${f('age', 'Age', settings.age, 'inputmode="numeric"')}</div>
+    <label>Sex (for energy estimate)<select id="sex"><option value="male" ${settings.sex === 'male' ? 'selected' : ''}>Male</option><option value="female" ${settings.sex === 'female' ? 'selected' : ''}>Female</option></select></label>`, { sub: 'Used for zones, W/kg, load and food targets' })}
+  ${card('Food databases', `<label>USDA API key<input id="usdaKey" type="password" value="${esc(settings.usdaKey || '')}" placeholder="optional · DEMO_KEY is used without one" autocomplete="off"></label>
+    <p class="muted xs">Searches use Open Food Facts (packaged products, barcodes) and USDA FoodData Central (basic foods). The shared USDA demo key allows about 30 searches an hour; a free personal key from api.data.gov allows far more. Saved only in this browser.</p>`)}
   ${card('Sync', `<div class="between small"><span class="muted">Last sync</span><span>${lastSync ? new Date(lastSync).toLocaleString('en-GB') : 'Never'}</span></div>
     ${f('historyStart', 'History from', settings.historyStart, 'type="date"')}
     <div class="between small"><span class="muted">Rides stored</span><span>${Object.keys(rides).length}</span></div>
@@ -314,21 +329,31 @@ function readForm() {
     googleClientId: v('googleClientId'), driveRoot: v('driveRoot') || 'Cycling Training', driveWeeks: v('driveWeeks') || 'weeks',
     saveDrive: document.getElementById('saveDrive').checked, saveFit: document.getElementById('saveFit').checked,
     ftp: num('ftp', 250), weight: num('weight', 71), maxHr: v('maxHr'), restHr: v('restHr'), historyStart: v('historyStart') || DEFAULTS.historyStart,
+    height: num('height', 180), age: num('age', 27), sex: v('sex') || 'male', usdaKey: v('usdaKey') || '',
   };
   save('settings', settings);
 }
 
-function route() {
+function route(keepScroll = false) {
   const h = location.hash || '#/';
   const [, page, arg] = h.split('/');
   const main = $('#main');
-  main.innerHTML = page === 'ride' ? viewRide(arg) : page === 'rides' ? viewRides() : page === 'settings' ? viewSettings() : viewDashboard();
+  const y = window.scrollY;
+  main.innerHTML = page === 'ride' ? viewRide(arg) : page === 'rides' ? viewRides() : page === 'settings' ? viewSettings()
+    : page === 'food' ? (arg === 'library' ? viewLibrary() : viewFood(arg)) : viewDashboard();
   document.querySelectorAll('nav a').forEach((a) => a.classList.toggle('on', a.dataset.p === (page === 'ride' ? 'rides' : page || '')));
   setSyncLabel(syncing ? 'Syncing…' : undefined);
   $('#syncBtn')?.addEventListener('click', () => sync({ interactive: true }));
   if (page === 'settings') bindSettings();
-  window.scrollTo(0, 0);
+  if (page === 'food') arg === 'library' ? bindLibrary() : bindFood(arg);
+  window.scrollTo(0, keepScroll ? y : 0);
 }
+
+initNutrition({
+  get settings() { return settings; },
+  load, save, toast, drive, isoWeek, weekFolder, allRides,
+  rerender: () => route(true),
+});
 
 function bindSettings() {
   const form = $('#settingsForm');
@@ -345,7 +370,7 @@ function bindSettings() {
   $('#clearData').onclick = () => { if (confirm('Remove all stored rides from this browser? Your Drive files stay.')) { rides = {}; wellness = []; lastSync = null; report = null; save('report', null); save('rides', rides); save('wellness', wellness); save('lastSync', null); route(); } };
 }
 
-window.addEventListener('hashchange', route);
+window.addEventListener('hashchange', () => route());
 route();
 // Auto-sync when opened, at most every 15 minutes.
 if (settings.apiKey && (!lastSync || Date.now() - Date.parse(lastSync) > 15 * 60e3)) sync({ interactive: false });

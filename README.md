@@ -15,6 +15,12 @@ App: https://marcelsedlak.github.io/training-tracker/
   time in power zones, power curve against your 90-day best, race comparison,
   rides done on the same day.
 
+- **Food:** daily log by meal (breakfast, lunch, dinner, snacks, on the bike) against the
+  day's targets from your weekly `<week>-nutrition.md` plan in Drive (or an estimate from your
+  rides), with kcal, carbs, protein, fat, sugars, fibre and salt. Search Open Food Facts
+  (packaged products) and USDA FoodData Central (basic foods), scan barcodes, scan a nutrition
+  table with your camera to create foods, and save recipes with ingredients and servings.
+
 Everything runs in the browser. Your keys are stored only in this browser's local
 storage, never in this repository.
 
@@ -49,6 +55,9 @@ Cycling Training/
       ride-2026-12-19-1011-race-stage-2-zracing-halo-series.json   ← analysis
       ride-2026-12-19-1011-race-stage-2-zracing-halo-series.fit    ← original file
 ```
+
+Food logs are saved as `food-log-YYYY-MM-DD.json` in the same week folders, and your own
+foods and recipes are backed up to `Cycling Training/nutrition/food-library.json`.
 
 Week folders use the existing `<ISO week>_<Monday>` names and are created when missing.
 The app only adds `ride-*` files. It never changes plans, `progress.md` or anything else.

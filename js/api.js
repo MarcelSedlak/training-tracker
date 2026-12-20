@@ -95,8 +95,23 @@ export const drive = {
     });
     return r.id;
   },
-  async upload(name, parentId, data, mime) {
-    if (await drive.find(name, parentId, false)) return 'exists';
+  /** Create or overwrite a file by name in a folder. */
+  async put(name, parentId, data, mime) {
+    const f = await drive.find(name, parentId, false);
+    if (!f) return drive.upload(name, parentId, data, mime, true);
+    const res = await fetch(`https://www.googleapis.com/upload/drive/v3/files/${f.id}?uploadType=media`, {
+      method: 'PATCH', headers: { Authorization: 'Bearer ' + token, 'Content-Type': mime }, body: data,
+    });
+    if (!res.ok) throw new Error(`Drive ${res.status}`);
+    return 'updated';
+  },
+  async readText(id) {
+    const res = await fetch(`https://www.googleapis.com/drive/v3/files/${id}?alt=media`, { headers: { Authorization: 'Bearer ' + token } });
+    if (!res.ok) throw new Error(`Drive ${res.status}`);
+    return res.text();
+  },
+  async upload(name, parentId, data, mime, force = false) {
+    if (!force && await drive.find(name, parentId, false)) return 'exists';
     const boundary = 'tt' + Math.random().toString(36).slice(2);
     const meta = JSON.stringify({ name, parents: [parentId] });
     const body = new Blob([
