@@ -71,7 +71,9 @@ export async function usdaSearch(q, key) {
     const n = { kcal: r1(kcal), c: r1(by[1005]), sugar: r1(by[2000] ?? by[1063]), f: r1(by[1004]), sat: r1(by[1258]), p: r1(by[1003]), fib: r1(by[1079]), salt: r1(by[1093] != null ? (by[1093] * 2.5) / 1000 : null) };
     if (n.kcal == null) n.kcal = kcalFromMacros(n);
     const name = fd.description.charAt(0) + fd.description.slice(1).toLowerCase();
-    return { id: 'usda:' + fd.fdcId, source: 'usda', name, brand: '', serving: null, n };
+    const units = (fd.foodMeasures || []).filter((m) => m.gramWeight > 0 && m.disseminationText && !/quantity not specified/i.test(m.disseminationText))
+      .slice(0, 4).map((m) => ({ name: m.disseminationText.replace(/^1\s+/, '').toLowerCase().slice(0, 30), g: Math.round(m.gramWeight) }));
+    return { id: 'usda:' + fd.fdcId, source: 'usda', name, brand: '', serving: null, units, n };
   }).filter(hasMacros);
 }
 
@@ -217,4 +219,23 @@ export function bikeCarbTarget(text, rideMinutes) {
   if (perH && rideMinutes) return Math.round((+(perH[2] || perH[1]) * rideMinutes) / 60);
   const gs = [...t.matchAll(/~?(\d+)(?:\s*[–-]\s*(\d+))?\s*g\b/g)].map((m) => +(m[2] || m[1]));
   return gs.length ? gs.reduce((a, b) => a + b, 0) : null;
+}
+
+/** Per-meal guidance from the plan's "Meal timing" list, e.g. { lunch: "~100 g carbs, 25–35 g protein" }. */
+export function parseMealHints(md, isoDate) {
+  const text = md.replace(/\\/g, '');
+  const sec = text.split(/(?:^|\n)#+\s*/).find((s) => /^meal timing/i.test(s.trim()));
+  if (!sec) return {};
+  const map = [[/breakfast/i, 'breakfast'], [/lunch/i, 'lunch'], [/dinner|after the ride|within 1[–-]2 h after/i, 'dinner'], [/snack|before bed/i, 'snacks']];
+  const out = {};
+  for (const line of sec.split('\n')) {
+    const m = line.match(/^\s*-\s*\*\*(.+?)\*\*\s*(.+)$/);
+    if (!m) continue;
+    const label = m[1].replace(/:$/, ''), body = m[2].replace(/\*\*/g, '').trim();
+    const hit = map.find(([re]) => re.test(label));
+    if (!hit) continue;
+    const k = hit[1], txt = `${label.replace(/\s*\(optional\)/i, '')}: ${body}`;
+    out[k] = out[k] ? `${out[k]} · ${txt}` : txt;
+  }
+  return out;
 }

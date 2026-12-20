@@ -19,7 +19,9 @@ App: https://marcelsedlak.github.io/training-tracker/
   day's targets from your weekly `<week>-nutrition.md` plan in Drive (or an estimate from your
   rides), with kcal, carbs, protein, fat, sugars, fibre and salt. Search Open Food Facts
   (packaged products) and USDA FoodData Central (basic foods), scan barcodes, scan a nutrition
-  table with your camera to create foods, and save recipes with ingredients and servings.
+  table with your camera to create foods, and save recipes with ingredients and servings. Fast logging: quick add (kcal and macros only),
+  natural units ("1 slice"), remembered amounts, usual foods per meal with one-tap +, saved meals,
+  and the plan's per-meal guidance shown on each meal.
 
 Everything runs in the browser. Your keys are stored only in this browser's local
 storage, never in this repository.
