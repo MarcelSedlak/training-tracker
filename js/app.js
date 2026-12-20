@@ -17,6 +17,7 @@ let settings = { ...DEFAULTS, ...load('settings', {}) };
 let rides = load('rides', {});       // id -> summary
 let wellness = load('wellness', []); // [{date, ctl, atl}]
 let lastSync = load('lastSync', null);
+let report = load('report', null);   // last sync: { listed, rides, strava, other }
 
 const allRides = () => Object.values(rides).sort((a, b) => a.start.localeCompare(b.start));
 const today = () => new Date().toLocaleDateString('sv-SE'); // YYYY-MM-DD local
@@ -45,8 +46,13 @@ async function sync({ full = false, interactive = true } = {}) {
       try { await drive.signIn(settings); } catch (e) { toast(e.message, 6000); }
     }
     const newest = today();
-    const oldest = full || !lastSync ? settings.historyStart : addDays(lastSync.slice(0, 10), -3);
-    const list = (await icu.activities(settings, oldest, newest)).filter((a) => RIDE_TYPES.test(a.type || ''));
+    // Always list the whole history (one request): rides converted from Strava later show up too.
+    const all = await icu.activities(settings, settings.historyStart, newest);
+    const isStub = (a) => a.source === 'STRAVA' || /not available via the API/i.test(a._note || '');
+    const stubs = all.filter(isStub);
+    const list = all.filter((a) => !isStub(a) && RIDE_TYPES.test(a.type || ''));
+    report = { listed: all.length, rides: list.length, strava: stubs.length, other: all.length - stubs.length - list.length, at: new Date().toISOString() };
+    save('report', report);
     let added = 0, uploaded = 0;
     for (let i = 0; i < list.length; i++) {
       const a = list[i], id = String(a.id);
@@ -72,7 +78,7 @@ async function sync({ full = false, interactive = true } = {}) {
       save('wellness', wellness);
     } catch (e) { console.warn('wellness', e); }
     lastSync = new Date().toISOString(); save('lastSync', lastSync);
-    toast(`Synced: ${added} new ride${added === 1 ? '' : 's'}${uploaded ? `, ${uploaded} file${uploaded === 1 ? '' : 's'} saved to Drive` : ''}.`);
+    toast(`Synced: ${added} new ride${added === 1 ? '' : 's'}${uploaded ? `, ${uploaded} file${uploaded === 1 ? '' : 's'} saved to Drive` : ''}.${report.strava ? ` ${report.strava} came via Strava and are hidden: see Settings.` : ''}`, report.strava ? 8000 : 4000);
   } catch (e) {
     console.error(e);
     toast(e.message.includes('Failed to fetch') ? 'Could not reach intervals.icu. Check your connection.' : e.message, 7000);
@@ -200,6 +206,7 @@ function viewDashboard() {
     ${stat('Fitness', lastFit ? Math.round(lastFit.ctl) : '–', 'CTL', fit.length > 28 ? (() => { const d = Math.round(lastFit.ctl - fit[fit.length - 29].ctl); return `${d >= 0 ? '+' : ''}${d} in 4 weeks`; })() : '')}
     ${stat('Since ' + ch.shortDate(rs[0].start), totalH.toFixed(1), 'h', `${Math.round(totalKm).toLocaleString('en')} km · ${rs.length} rides`)}
   </div>
+  ${stravaCard()}
   ${notes.length ? card('Coach notes', `<ul class="notes">${notes.map((n) => `<li>${n}</li>`).join('')}</ul>`, { sub: 'Worked out from your rides' }) : ''}
   ${card('This week', `<div class="rows">${days}</div>`, { sub: `${thisWeek.length} ride${thisWeek.length === 1 ? '' : 's'} · ${(thisWeek.reduce((a, r) => a + r.dur, 0) / 3600).toFixed(1)} h · ${thisWeek.reduce((a, r) => a + r.tss, 0)} TSS` })}
   ${card('Weekly volume', ch.stackedWeeks(weeks) + ch.legend([['Endurance', C.blue], ['Intervals', C.orange], ['Race', C.lime]]), { sub: `Hours per week · average ${mean(weeks.slice(-5, -1).map((w) => w.h)).toFixed(1)} h over the previous 4 weeks` })}
@@ -269,7 +276,7 @@ function viewSettings() {
     <p class="muted xs">Saved only in this browser, never in the code on GitHub.</p>
     <div class="btns"><button type="button" class="btn" id="testIcu">Save and test</button><button type="button" class="btn ghost" id="removeKey">Remove key</button></div>`, { sub: 'Pulls your Zwift and Wahoo rides' })}
   ${card('Google Drive', `${f('googleClientId', 'OAuth client ID', settings.googleClientId, 'placeholder="…apps.googleusercontent.com" autocomplete="off"')}
-    <div class="grid2">${f('driveRoot', 'Folder', settings.driveRoot)}${f('driveWeeks', 'Weeks subfolder', settings.driveWeeks)}</div>
+    ${f('driveRoot', 'Folder', settings.driveRoot)}${f('driveWeeks', 'Weeks subfolder', settings.driveWeeks)}
     <label class="check"><input type="checkbox" id="saveDrive" ${settings.saveDrive ? 'checked' : ''}> Save each ride to its week folder</label>
     <label class="check"><input type="checkbox" id="saveFit" ${settings.saveFit ? 'checked' : ''}> Also save the original FIT file</label>
     <button type="button" class="btn ghost" id="driveSignIn">${drive.signedIn() ? 'Signed in to Google ✓' : 'Sign in with Google'}</button>`, { sub: 'So Claude can read your analysis' })}
@@ -277,13 +284,24 @@ function viewSettings() {
   ${card('Sync', `<div class="between small"><span class="muted">Last sync</span><span>${lastSync ? new Date(lastSync).toLocaleString('en-GB') : 'Never'}</span></div>
     ${f('historyStart', 'History from', settings.historyStart, 'type="date"')}
     <div class="between small"><span class="muted">Rides stored</span><span>${Object.keys(rides).length}</span></div>
+    ${report ? `<div class="between small"><span class="muted">Last sync found</span><span>${report.rides} rides · ${report.strava} via Strava · ${report.other} other</span></div>` : ''}
     <div class="btns"><button type="button" class="btn" id="syncNow">Sync now</button><button type="button" class="btn ghost" id="fullSync">Re-analyse all</button></div>
     <button type="button" class="btn ghost danger" id="clearData">Clear stored rides</button>`)}
-  </form>`;
+  </form>
+  ${stravaCard()}`;
+}
+
+function stravaCard() {
+  if (!report?.strava) return '';
+  return card(`${report.strava} rides hidden by Strava`, `<p>intervals.icu has these rides, but they reached it through Strava, and Strava's rules block them from the API, so this app can't read them.</p>
+    <ol class="notes"><li>In intervals.icu, open <strong>Settings</strong> and use <strong>Import All Strava Data</strong> (you download your archive from Strava: Settings › My Account › Download or Delete Your Account › Request Your Archive). intervals.icu then replaces the Strava copies with the original files, which the API can read.</li>
+    <li>Keep Zwift and Wahoo connected directly in intervals.icu so new rides don't come through Strava. Zwift's connection doesn't bring in old rides.</li>
+    <li>Then tap Sync now here. Converted rides appear automatically.</li></ol>`, { sub: `Last sync: ${report.rides} rides readable, ${report.strava} from Strava${report.other ? `, ${report.other} other activities` : ''}`, tag: 'Action needed' });
 }
 
 function onboarding() {
-  return `<header class="top"><div><p class="muted small">Welcome</p><h1>Training</h1></div></header>
+  return `<header class="top"><div><p class="muted small">Welcome</p><h1>Training</h1></div>${settings.apiKey ? '<button class="pill" id="syncBtn"><i></i><span id="syncState"></span></button>' : ''}</header>
+  ${stravaCard()}
   ${card('Get started', `<ol class="notes"><li>Connect Zwift and your Wahoo to intervals.icu (directly, not via Strava).</li><li>Paste your intervals.icu API key in <a href="#/settings">Settings</a>.</li><li>Optional: add your Google OAuth client ID so each ride is saved to Drive.</li><li>Tap Sync now.</li></ol><a class="btn" href="#/settings">Open Settings</a>`)}`;
 }
 
@@ -324,7 +342,7 @@ function bindSettings() {
   $('#driveSignIn').onclick = async () => { readForm(); try { await drive.signIn(settings); toast('Signed in to Google.'); route(); } catch (e) { toast(e.message, 6000); } };
   $('#syncNow').onclick = () => { readForm(); sync(); };
   $('#fullSync').onclick = () => { readForm(); if (confirm('Download and re-analyse every ride since ' + settings.historyStart + '?')) sync({ full: true }); };
-  $('#clearData').onclick = () => { if (confirm('Remove all stored rides from this browser? Your Drive files stay.')) { rides = {}; wellness = []; lastSync = null; save('rides', rides); save('wellness', wellness); save('lastSync', null); route(); } };
+  $('#clearData').onclick = () => { if (confirm('Remove all stored rides from this browser? Your Drive files stay.')) { rides = {}; wellness = []; lastSync = null; report = null; save('report', null); save('rides', rides); save('wellness', wellness); save('lastSync', null); route(); } };
 }
 
 window.addEventListener('hashchange', route);
